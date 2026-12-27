@@ -7,8 +7,9 @@ from playwright.sync_api import sync_playwright
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
-TG_API_BASE = f"https://telegram.org{TELEGRAM_TOKEN}"
-MEB_ANA_SAYFA = "https://meb.gov.tr"
+TG_API_BASE = "https://api." + "telegram.org/bot" + str(TELEGRAM_TOKEN)
+MEB_ANA_SAYFA = "https://e-yaygin." + "meb.gov.tr"
+MEB_ACIK_KURSLAR_URL = MEB_ANA_SAYFA + "/pageKurslar.aspx"
 
 TAKIP_EDILEN_KURSLAR = [
     "MEKANİK BAKIMCI", "DİREKSİYON EĞİTİMİ ÖĞRETİCİLİĞİ",
@@ -23,12 +24,31 @@ HEDEF_IL = "Sakarya"
 HEDEF_ILCELER = ["ADAPAZARI", "SERDİVAN", "ERENLER", "ARİFİYE", "BÜYÜKŞEHİR"]
 KAYIT_DOSYASI = "sakarya_bildirilen_kurslar.txt"
 
+USER_AGENTS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+]
+
 def turkce_buyuk(metin):
     donusum = str.maketrans("iıüğşöç", "İIÜĞŞÖÇ")
     return metin.translate(donusum).upper()
 
-def insani_bekle(min_sn=1.5, max_sn=3.0):
+def insani_bekle(min_sn=1.2, max_sn=2.4):
     time.sleep(random.uniform(min_sn, max_sn))
+
+def tr_proxy_bul():
+    """MEB engelini aşmak için güncel ücretsiz Türkiye proxy'lerini çeker."""
+    proxyler = []
+    api_url = "https://proxyscrape.com"
+    try:
+        r = requests.get(api_url, timeout=10)
+        if r.status_code == 200:
+            proxyler = [p.strip() for p in r.text.splitlines() if p.strip() and ":" in p]
+            random.shuffle(proxyler)
+    except Exception:
+        pass
+    return proxyler[:6]
 
 def kontenjan_musait_mi(satir_metni):
     eslesme = re.search(r"(\d+)\s*/\s*(\d+)", satir_metni)
@@ -41,15 +61,13 @@ def kontenjan_musait_mi(satir_metni):
 
 def telegram_gonder(mesaj):
     if not TELEGRAM_TOKEN or not CHAT_ID:
-        print("[!] Hata: Telegram Secrets ayarlanmamış!")
+        print("[!] Telegram Secrets bulunamadı!")
         return
     payload = {"chat_id": CHAT_ID, "text": mesaj, "parse_mode": "HTML"}
     try:
-        r = requests.post(f"{TG_API_BASE}/sendMessage", data=payload, timeout=15)
-        if r.status_code != 200:
-            print(f"[!] Telegram Hatası: {r.text}")
+        requests.post(f"{TG_API_BASE}/sendMessage", data=payload, timeout=15)
     except Exception as e:
-        print(f"[!] Telegram Bağlantı Hatası: {e}")
+        print(f"[!] Telegram Hatası: {e}")
 
 def kayitlari_yukle():
     if not os.path.exists(KAYIT_DOSYASI):
@@ -62,111 +80,139 @@ def kursu_kaydet(kurs_id):
         f.write(kurs_id + "\n")
 
 def sakarya_kurs_tara():
-    print(f"[{time.strftime('%H:%M:%S')}] e-Yaygın taraması başlıyor...")
+    print(f"[{time.strftime('%H:%M:%S')}] Gizli ve Korumalı Bulut Taraması Başlıyor...")
     bildirilenler = kayitlari_yukle()
-    
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled", "--no-sandbox", "--disable-dev-shm-usage"]
-        )
-        context = browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            viewport={"width": 1440, "height": 900},
-            locale="tr-TR",
-            timezone_id="Europe/Istanbul"
-        )
-        context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
-        page = context.new_page()
+    proxyler = tr_proxy_bul()
+    denenecekler = [None] + proxyler
 
-        try:
-            page.goto(MEB_ANA_SAYFA, timeout=45000)
-            page.wait_for_load_state("domcontentloaded")
-            insani_bekle(2.0, 3.5)
+    for proxy_adres in denenecekler:
+        print(f"[*] Bağlantı deneniyor (Proxy: {proxy_adres or 'Direkt'})...")
+        with sync_playwright() as p:
+            launch_args = {
+                "headless": True,
+                "args": [
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-webrtc"
+                ]
+            }
+            if proxy_adres:
+                launch_args["proxy"] = {"server": f"http://{proxy_adres}"}
 
-            acik_kurslar = page.locator("text=Açık Kurslar").locator("visible=true").first
-            with context.expect_page(timeout=15000) as yeni_sekme_bilgisi:
-                acik_kurslar.click()
+            browser = p.chromium.launch(**launch_args)
+            context = browser.new_context(
+                user_agent=random.choice(USER_AGENTS),
+                viewport={"width": random.choice([1366, 1440, 1920]), "height": random.choice([768, 900, 1080])},
+                locale="tr-TR",
+                timezone_id="Europe/Istanbul"
+            )
+            context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            page = context.new_page()
 
-            aktif_sayfa = yeni_sekme_bilgisi.value
-            aktif_sayfa.wait_for_load_state("domcontentloaded")
-            insani_bekle(3.0, 4.5)
+            try:
+                page.goto(MEB_ACIK_KURSLAR_URL, timeout=30000)
+                page.wait_for_load_state("domcontentloaded", timeout=25000)
+                insani_bekle(1.5, 2.5)
 
-            il_kutusu = aktif_sayfa.locator("input:not([type='hidden']):not(.rwPromptInput)").locator("visible=true").first
-            il_kutusu.click(timeout=10000)
-            insani_bekle(0.8, 1.4)
-            il_kutusu.press_sequentially(HEDEF_IL, delay=random.randint(85, 140))
-            insani_bekle(1.0, 1.5)
-            aktif_sayfa.keyboard.press("Enter")
-            insani_bekle(2.5, 4.0)
+                kutular = page.locator("input[type='text']:not(.rwPromptInput)").locator("visible=true").all()
+                if not kutular:
+                    raise Exception("Sayfa içeriği yüklenemedi")
 
-            listele_btn = aktif_sayfa.locator("button, a, span, input").filter(
-                has_text=re.compile(r"kursları listele", re.IGNORECASE)
-            ).locator("visible=true").first
-            listele_btn.click(timeout=10000)
-            insani_bekle(4.0, 6.0)
+                il_kutusu = kutular[0]
+                il_kutusu.click(timeout=10000)
+                insani_bekle(0.5, 0.9)
+                il_kutusu.press_sequentially(HEDEF_IL, delay=random.randint(60, 110))
+                insani_bekle(0.8, 1.2)
+                page.keyboard.press("Enter")
+                insani_bekle(1.5, 2.5)
 
-            yeni_bulunan = 0
-            sayfa_no = 1
+                kurs_kutusu = page.locator("input[id*='Kurs'], input[name*='Kurs']").locator("visible=true").first
+                if kurs_kutusu.count() == 0:
+                    kutular = page.locator("input[type='text']:not(.rwPromptInput)").locator("visible=true").all()
+                    kurs_kutusu = kutular[-1]
 
-            while True:
-                print(f"-> {sayfa_no}. sayfa okunuyor...")
-                satirlar = aktif_sayfa.locator("table tr").locator("visible=true").all()
+                listele_btn = page.locator("button, a, span, input").filter(
+                    has_text=re.compile(r"kursları listele", re.IGNORECASE)
+                ).locator("visible=true").first
 
-                for satir in satirlar:
-                    hucreler = satir.locator("td").all_inner_texts()
-                    if len(hucreler) >= 5:
-                        temiz_hucreler = [h.strip() for h in hucreler if h.strip()]
-                        satir_metni = " | ".join(temiz_hucreler)
-                        buyuk_satir = turkce_buyuk(satir_metni)
+                yeni_bulunan = 0
 
-                        if "KAYIT BULUNMAMAKTADIR" in buyuk_satir or "KURS ADI" in buyuk_satir:
-                            continue
+                for aranan_kurs in TAKIP_EDILEN_KURSLAR:
+                    kurs_kutusu.click()
+                    kurs_kutusu.fill("")
+                    insani_bekle(0.3, 0.5)
+                    arama_terimi = " ".join(aranan_kurs.split()[:2])
+                    kurs_kutusu.press_sequentially(arama_terimi, delay=random.randint(40, 70))
+                    insani_bekle(0.4, 0.8)
 
-                        eslesen_kurs = next((k for k in TAKIP_EDILEN_KURSLAR if k in buyuk_satir), None)
-                        if not eslesen_kurs:
-                            continue
+                    listele_btn.click(timeout=10000)
+                    insani_bekle(1.8, 2.8)
 
-                        if HEDEF_ILCELER and not any(ilce in buyuk_satir for ilce in HEDEF_ILCELER):
-                            continue
+                    sayfa_no = 1
+                    while True:
+                        satirlar = page.locator("table tr").locator("visible=true").all()
+                        kayit_yok = False
 
-                        if not kontenjan_musait_mi(satir_metni):
-                            continue
+                        for satir in satirlar:
+                            hucreler = satir.locator("td").all_inner_texts()
+                            buyuk_satir = turkce_buyuk(" ".join(hucreler))
 
-                        benzersiz_kimlik = " | ".join(temiz_hucreler[:3])
+                            if "KAYIT BULUNMAMAKTADIR" in buyuk_satir:
+                                kayit_yok = True
+                                break
 
-                        if benzersiz_kimlik not in bildirilenler:
-                            mesaj = (
-                                f"🎯 <b>SAKARYA - KONTENJANI AÇIK KURS!</b>\n\n"
-                                f"📌 <b>Kategori:</b> {eslesen_kurs}\n"
-                                f"📋 <b>Detay:</b> {satir_metni}\n"
-                                f"🔗 <a href='{MEB_ANA_SAYFA}'>e-Yaygın'a Git</a>"
-                            )
-                            telegram_gonder(mesaj)
-                            kursu_kaydet(benzersiz_kimlik)
-                            bildirilenler.add(benzersiz_kimlik)
-                            yeni_bulunan += 1
-                            print(f"[+] Yeni kurs bildirildi: {eslesen_kurs}")
-                            insani_bekle(1.0, 1.8)
+                            if len(hucreler) >= 5 and "KURS ADI" not in buyuk_satir:
+                                temiz_hucreler = [h.strip() for h in hucreler if h.strip()]
+                                satir_metni = " | ".join(temiz_hucreler)
 
-                sonraki_btn = aktif_sayfa.locator("a[title*='Sonraki'], button[title*='Sonraki'], .rgPageNext").locator("visible=true").first
-                if sonraki_btn.count() > 0 and sonraki_btn.is_enabled():
-                    siniflar = sonraki_btn.get_attribute("class") or ""
-                    if "disabled" in siniflar.lower():
-                        break
-                    sonraki_btn.click()
-                    sayfa_no += 1
-                    insani_bekle(3.0, 5.0)
-                else:
-                    break
+                                if aranan_kurs not in buyuk_satir:
+                                    continue
+                                if HEDEF_ILCELER and not any(ilce in buyuk_satir for ilce in HEDEF_ILCELER):
+                                    continue
+                                if not kontenjan_musait_mi(satir_metni):
+                                    continue
 
-            print(f"[✓] Tarama bitti. Bildirilen yeni kurs sayısı: {yeni_bulunan}")
+                                benzersiz_kimlik = " | ".join(temiz_hucreler[:3])
+                                if benzersiz_kimlik not in bildirilenler:
+                                    mesaj = (
+                                        f"🎯 <b>SAKARYA - KONTENJANI AÇIK KURS BULUNDU!</b>\n\n"
+                                        f"📌 <b>Kategori:</b> {aranan_kurs}\n"
+                                        f"📋 <b>Detay:</b> {satir_metni}\n"
+                                        f"🔗 <a href='{MEB_ANA_SAYFA}'>e-Yaygın'a Git</a>"
+                                    )
+                                    telegram_gonder(mesaj)
+                                    kursu_kaydet(benzersiz_kimlik)
+                                    bildirilenler.add(benzersiz_kimlik)
+                                    yeni_bulunan += 1
+                                    print(f"[+] Bildirildi: {aranan_kurs}")
+                                    insani_bekle(0.8, 1.2)
 
-        except Exception as e:
-            print(f"[!] Geçici ağ/sayfa hatası: {e}")
-        finally:
-            browser.close()
+                        if kayit_yok:
+                            break
+
+                        sonraki_btn = page.locator("a[title*='Sonraki'], button[title*='Sonraki'], .rgPageNext").locator("visible=true").first
+                        if sonraki_btn.count() > 0 and sonraki_btn.is_enabled():
+                            siniflar = sonraki_btn.get_attribute("class") or ""
+                            if "disabled" in siniflar.lower():
+                                break
+                            sonraki_btn.click()
+                            sayfa_no += 1
+                            insani_bekle(1.8, 2.5)
+                        else:
+                            break
+
+                print(f"[✓] Tarama başarıyla tamamlandı! Yeni bildirilen: {yeni_bulunan}")
+                browser.close()
+                return
+
+            except Exception as e:
+                print(f"[!] Bağlantı başarısız, sıradaki proxy deneniyor... ({str(e)[:50]})")
+            finally:
+                try:
+                    browser.close()
+                except Exception:
+                    pass
 
 if __name__ == "__main__":
     sakarya_kurs_tara()
-
