@@ -2,7 +2,7 @@ name: Sakarya e-Yaygin 7/24 Takip
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,9 @@ jobs:
           playwright install chromium
           playwright install-deps chromium
 
+      - name: Insani Rastgele Gecikme
+        run: sleep $((RANDOM % 45 + 5))
+
       - name: Botu Calistir
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -38,4 +41,3 @@ jobs:
           git config --local user.name "GitHub Action"
           git add sakarya_bildirilen_kurslar.txt || true
           git diff --quiet && git diff --staged --quiet || (git commit -m "Yeni kurslar kaydedildi" && git push)
-
